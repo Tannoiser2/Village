@@ -47,8 +47,9 @@ var path_nodes: Node3D              # anteprima della rotta per mare            
 var _drag := false
 var _drag_moved := 0.0
 var _pan := false
-var _touches := {}
-var _pinch_d := 0.0
+var tocco := ToccoMappa.new()   # gesti con le dita: un dito sposta, due dita zoom, rotazione e inclinazione
+var _ultimo_tocco := 0
+var _ultimo_punto := Vector2.ZERO
 var _t := 0.0
 var mats := {}
 
@@ -733,6 +734,30 @@ func _pan_by(rel: Vector2) -> void:
 
 
 func _unhandled_input(ev: InputEvent) -> void:
+	var g := tocco.evento(ev)
+	if not g.is_empty():
+		# staccando un dito dopo un gesto a due dita la mappa non salta (ci pensa ToccoMappa)
+		if g["clic"]:
+			var k0 := _pick(g["centro"])
+			var ora := Time.get_ticks_msec()
+			if k0 != "":
+				target_clicked.emit(k0)
+			elif ora - _ultimo_tocco < 400 and g["centro"].distance_to(_ultimo_punto) < 40.0:
+				reset_view()      # doppio tocco fuori dai bersagli: vista iniziale
+				ora = 0
+			_ultimo_tocco = ora
+			_ultimo_punto = g["centro"]
+		if g["zoom"] != 1.0:
+			_dist_t = clampf(_dist_t / g["zoom"], 5.0, 45.0)
+		if not flat:
+			_yaw_t += rad_to_deg(g["ruota"])                                              # la mappa gira come le dita
+			_pitch_t = clampf(_pitch_t + rad_to_deg(g["inclina"] * 0.004), 18.0, 89.0)    # due dita che salgono: vista più radente
+		if g["sposta"] != Vector2.ZERO:
+			_pan_by(g["sposta"])
+		return
+	# il mouse simulato dal tocco va ignorato: il tocco è già gestito sopra
+	if ToccoMappa.mouse_finto(ev):
+		return
 	if ev is InputEventMouseButton:
 		var mb := ev as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
@@ -755,8 +780,6 @@ func _unhandled_input(ev: InputEvent) -> void:
 			_pan = mb.pressed
 	elif ev is InputEventMouseMotion:
 		var mm := ev as InputEventMouseMotion
-		if _touches.size() >= 2:
-			return
 		if _drag and not mm.shift_pressed and not flat:
 			_drag_moved += mm.relative.length()
 			_yaw_t -= mm.relative.x * 0.3
@@ -769,23 +792,6 @@ func _unhandled_input(ev: InputEvent) -> void:
 			if k2 != hover_key:
 				hover_key = k2
 				target_hovered.emit(k2)
-	elif ev is InputEventScreenTouch:
-		var stt := ev as InputEventScreenTouch
-		if stt.pressed:
-			_touches[stt.index] = stt.position
-		else:
-			_touches.erase(stt.index)
-		_pinch_d = 0.0
-	elif ev is InputEventScreenDrag:
-		var sd := ev as InputEventScreenDrag
-		_touches[sd.index] = sd.position
-		if _touches.size() >= 2:
-			var ks := _touches.keys()
-			var d2: float = (_touches[ks[0]] as Vector2).distance_to(_touches[ks[1]])
-			if _pinch_d > 0.0:
-				_dist_t = clampf(_dist_t * _pinch_d / maxf(1.0, d2), 5.0, 45.0)
-			_pinch_d = d2
-			_drag_moved = 99.0
 	elif ev is InputEventMagnifyGesture:
 		zoom(1.0 / (ev as InputEventMagnifyGesture).factor)
 	elif ev is InputEventPanGesture:
